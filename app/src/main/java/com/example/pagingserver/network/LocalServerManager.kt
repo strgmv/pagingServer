@@ -9,6 +9,8 @@ import io.ktor.server.plugins.contentnegotiation.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.serialization.kotlinx.json.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -19,12 +21,18 @@ class LocalServerManager(
     private var server: EmbeddedServer<*, *>? = null
     private val mutex = Mutex()
 
-    val isRunning: Boolean
-        get() = server != null
+    private val _isRunning = MutableStateFlow(false)
+    val isRunning: StateFlow<Boolean> = _isRunning
+
+    private val _currentPort = MutableStateFlow(8080)
+    val currentPort: StateFlow<Int> = _currentPort
 
     suspend fun start(port: Int) {
         mutex.withLock {
-            if (isRunning) return
+            if (_isRunning.value) return
+
+            _currentPort.value = port
+            _isRunning.value = true
 
             server = embeddedServer(
                 CIO,
@@ -67,7 +75,7 @@ class LocalServerManager(
                         }
                     }
                 }
-            }
+            }.also { it.start() }
         }
     }
 
@@ -75,6 +83,7 @@ class LocalServerManager(
         mutex.withLock {
             server?.stop()
             server = null
+            _isRunning.value = false
         }
     }
 }

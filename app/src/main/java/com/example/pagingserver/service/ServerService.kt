@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.example.pagingserver.MainActivity
@@ -17,9 +16,6 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -36,9 +32,6 @@ class ServerService : Service() {
 
     private val notificationId = 1
     private val channelId = "server_service_channel"
-
-    private val _port: StateFlow<Int> = settingsManager.serverPort
-        .stateIn(serviceScope, SharingStarted.Lazily, 8080)
 
     // =================== Intent actions ===================
 
@@ -74,8 +67,14 @@ class ServerService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 val port = intent.getIntExtra(EXTRA_PORT, 0)
-                val actualPort = if (port > 0) port else _port.value
-                startServer(actualPort)
+                if (port > 0) {
+                    startServer(port)
+                } else {
+                    serviceScope.launch {
+                        val actualPort = settingsManager.getCurrentServerPort()
+                        startServer(actualPort)
+                    }
+                }
             }
 
             ACTION_STOP -> {
@@ -97,9 +96,9 @@ class ServerService : Service() {
     // =================== Server control ===================
 
     private fun startServer(port: Int) {
+        startForeground(notificationId, buildNotification(port))
         serviceScope.launch {
             serverManager.start(port)
-            startForeground(notificationId, buildNotification(port))
         }
     }
 

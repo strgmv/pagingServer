@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -26,6 +27,11 @@ class SettingsManager(private val context: Context) {
         .map { preferences ->
             preferences[SERVER_PORT] ?: 8080
         }
+
+    suspend fun getCurrentServerPort(): Int {
+        val preferences = context.dataStore.data.catch { emit(emptyPreferences()) }.first()
+        return preferences[SERVER_PORT] ?: 8080
+    }
 
     suspend fun setServerPort(port: Int) {
         context.dataStore.edit { preferences ->

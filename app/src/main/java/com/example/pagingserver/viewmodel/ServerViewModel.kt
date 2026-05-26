@@ -9,6 +9,7 @@ import com.example.pagingserver.settings.SettingsManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -21,12 +22,11 @@ class ServerViewModel @Inject constructor(
 
     val port: Flow<Int> = settingsManager.serverPort
 
-    val isRunning: Boolean
-        get() = serverManager.isRunning
+    val isRunning: StateFlow<Boolean> = serverManager.isRunning
 
     fun startServer(port: Int? = null) {
         val intent = ServerService.newStartIntent(context, port)
-        context.startService(intent)
+        context.startForegroundService(intent)
     }
 
     fun stopServer() {

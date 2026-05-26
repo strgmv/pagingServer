@@ -17,7 +17,7 @@ fun ServerScreen(
     viewModel: ServerViewModel = hiltViewModel()
 ) {
     val port by viewModel.port.collectAsState(initial = 8080)
-    val isRunning by remember { derivedStateOf { viewModel.isRunning } }
+    val isRunning by viewModel.isRunning.collectAsState()
 
     var portText by remember { mutableStateOf(port.toString()) }
 
