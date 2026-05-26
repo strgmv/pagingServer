@@ -7,10 +7,14 @@ import com.example.pagingserver.data.ArticleRepository
 import com.example.pagingserver.database.ArticleEntity
 import com.example.pagingserver.data.PanoramaModelManagerGpt
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -19,15 +23,18 @@ class GenerationViewModel @Inject constructor(
     private val panoramaManager: PanoramaModelManagerGpt
 ) : ViewModel() {
 
-    data class GenerationState(
-        val isGenerating: Boolean = false,
-        val progress: Int = 0,
-        val total: Int = 0,
-        val error: String? = null
-    )
+     data class GenerationState(
+         val isGenerating: Boolean = false,
+         val progress: Int = 0,
+         val total: Int = 0,
+         val error: String? = null,
+         val generatedCount: Int? = null
+     )
 
     private val _state = MutableStateFlow(GenerationState())
     val state: StateFlow<GenerationState> = _state.asStateFlow()
+
+    private var generationJob: Job? = null
 
     fun generate(
         count: Int,
@@ -35,12 +42,18 @@ class GenerationViewModel @Inject constructor(
         bodyLength: Int,
         temperature: Float
     ) {
-        viewModelScope.launch {
-            _state.value = GenerationState(isGenerating = true, total = count, progress = 0)
+        // Cancel any running generation
+        generationJob?.cancel()
 
+        // Set generating state directly (called from Main thread via button click).
+        // Since we don't block this thread, Compose can immediately recompose and
+        // show the progress dialog.
+        _state.value = GenerationState(isGenerating = true, total = count, progress = 0)
+
+        // Launch heavy work on Default dispatcher (non-blocking)
+        generationJob = CoroutineScope(Dispatchers.Default).launch {
+            val articles = mutableListOf<ArticleEntity>()
             try {
-                val articles = mutableListOf<ArticleEntity>()
-
                 repeat(count) { index ->
                     val headline = panoramaManager.generateHeadline(
                         headlineLength,
@@ -50,21 +63,31 @@ class GenerationViewModel @Inject constructor(
                         bodyLength,
                         temperature
                     )
-
                     articles.add(ArticleEntity(
                         headline = headline,
                         body = body
                     ))
-
-                    _state.value = _state.value.copy(progress = index + 1)
+                    // Update progress on Main thread (triggers Compose recomposition)
+                    withContext(Dispatchers.Main) {
+                        _state.value = _state.value.copy(progress = index + 1)
+                    }
                 }
 
+                // Insert on background, then update state on Main
                 repository.insertAll(articles)
-                _state.value = GenerationState()
+                withContext(Dispatchers.Main) {
+                    _state.value = GenerationState(generatedCount = articles.size)
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
-                _state.value = GenerationState(error = e.message ?: "Unknown error")
+                withContext(Dispatchers.Main) {
+                    _state.value = GenerationState(error = e.message ?: "Unknown error")
+                }
             }
         }
+    }
+
+    fun resetState() {
+        _state.value = GenerationState()
     }
 }

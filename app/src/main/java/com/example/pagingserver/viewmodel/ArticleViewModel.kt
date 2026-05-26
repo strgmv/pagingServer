@@ -24,23 +24,30 @@ class ArticleViewModel @Inject constructor(
     val previewArticles: StateFlow<List<ArticleEntity>> = _previewArticles.asStateFlow()
 
     init {
-        refresh()
+        observeArticles()
+    }
+
+    private fun observeArticles() {
+        viewModelScope.launch {
+            repository.getAllArticlesFlow().collect { articles ->
+                _totalCount.value = articles.size
+                _previewArticles.value = articles
+            }
+        }
     }
 
     fun refresh() {
         viewModelScope.launch {
-            val count = repository.getTotalCount()
-            _totalCount.value = count
-
-            val response = repository.getArticles(page = 1, size = 5)
-            _previewArticles.value = response.articles
+            val allArticles = repository.getAllArticles()
+            _totalCount.value = allArticles.size
+            _previewArticles.value = allArticles
         }
     }
 
     fun clearDatabase() {
         viewModelScope.launch {
             repository.clearAll()
-            refresh()
+            // No need to manually refresh - Flow will emit empty list automatically
         }
     }
 }

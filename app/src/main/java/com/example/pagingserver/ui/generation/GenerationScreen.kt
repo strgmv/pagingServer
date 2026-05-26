@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -17,11 +18,71 @@ fun GenerationScreen(
 ) {
     val state by viewModel.state.collectAsState()
 
-    var countText by remember { mutableStateOf("10") }
-    var headlineLengthText by remember { mutableStateOf("15") }
-    var bodyLengthText by remember { mutableStateOf("200") }
-    var temperatureText by remember { mutableStateOf("1.0") }
-    var temperature by remember { mutableFloatStateOf(1.0f) }
+    var countText by rememberSaveable { mutableStateOf("10") }
+    var headlineLengthText by rememberSaveable { mutableStateOf("15") }
+    var bodyLengthText by rememberSaveable { mutableStateOf("500") }
+    var temperatureText by rememberSaveable { mutableStateOf("0.8") }
+    var temperature by rememberSaveable { mutableFloatStateOf(0.8f) }
+
+    // Progress dialog (non-dismissable)
+    if (state.isGenerating) {
+        AlertDialog(
+            onDismissRequest = { }, // Non-dismissable
+            title = { Text("Генерация статей") },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Создано ${state.progress} из ${state.total}")
+                    LinearProgressIndicator(
+                        progress = { 
+                            if (state.total > 0) state.progress / state.total.toFloat() else 0f 
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {}, // No buttons - non-dismissable
+            modifier = Modifier.fillMaxWidth(0.9f)
+        )
+    }
+
+    // Success dialog
+    state.generatedCount?.let { count ->
+        AlertDialog(
+            onDismissRequest = {
+                // Reset state by setting generatedCount to null via state reset
+                viewModel.resetState()
+            },
+            title = { Text("Генерация завершена") },
+            text = { Text("Успешно сгенерировано $count статей.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.resetState()
+                }) {
+                    Text("OK")
+                }
+            }
+        )
+    }
+
+    // Error dialog
+    state.error?.let { error ->
+        AlertDialog(
+            onDismissRequest = {
+                viewModel.resetState()
+            },
+            title = { Text("Ошибка генерации") },
+            text = { Text(error) },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.resetState()
+                }) {
+                    Text("OK")
+                }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -94,11 +155,11 @@ fun GenerationScreen(
                 Slider(
                     value = temperature,
                     onValueChange = { temperature = it },
-                    valueRange = 0.1f..2.0f,
-                    steps = 18
+                    valueRange = 0.3f..1.5f,
+                    steps = 11
                 )
                 Text(
-                    text = "0.1 → связный текст  |  1.0 → стандарт  |  2.0 → хаотичный",
+                    text = "0.3 → связный текст  |  0.8 → рекомендуется  |  1.5 → хаотичный",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -106,39 +167,12 @@ fun GenerationScreen(
                     value = temperatureText,
                     onValueChange = {
                         temperatureText = it
-                        it.toFloatOrNull()?.takeIf { v -> v in 0.1f..2.0f }
+                        it.toFloatOrNull()?.takeIf { v -> v in 0.3f..1.5f }
                             ?.let { v -> temperature = v }
                     },
                     label = { Text("Точное значение") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        // Progress
-        if (state.isGenerating) {
-            LinearProgressIndicator(
-                progress = { if (state.total > 0) state.progress / state.total.toFloat() else 0f },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                text = "${state.progress}/${state.total}",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-        }
-
-        // Error
-        state.error?.let { error ->
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-            ) {
-                Text(
-                    text = error,
-                    modifier = Modifier.padding(16.dp),
-                    color = MaterialTheme.colorScheme.onErrorContainer
                 )
             }
         }
@@ -149,7 +183,7 @@ fun GenerationScreen(
                 val c = countText.toIntOrNull()?.coerceIn(1, 1000) ?: 10
                 val hl = headlineLengthText.toIntOrNull()?.coerceIn(1, 100) ?: 15
                 val bl = bodyLengthText.toIntOrNull()?.coerceIn(1, 1000) ?: 200
-                val t = temperatureText.toFloatOrNull()?.coerceIn(0.1f, 2.0f) ?: temperature
+                val t = temperatureText.toFloatOrNull()?.coerceIn(0.3f, 1.5f) ?: temperature
 
                 countText = c.toString()
                 headlineLengthText = hl.toString()

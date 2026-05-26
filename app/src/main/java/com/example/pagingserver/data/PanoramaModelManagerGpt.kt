@@ -8,6 +8,8 @@ import java.io.DataInputStream
 import kotlin.math.pow
 import kotlin.random.Random
 
+private const val END_PENALTY = 0.25f
+
 /**
  * Менеджер trigram моделей ИА Панорама.
  *
@@ -378,10 +380,15 @@ class PanoramaModelManagerGpt(
 
             for (i in values.indices) {
 
-                val w =
+                var w =
                     values[i]
                         .weight
                         .pow(1f / temperature)
+
+
+                if (values[i].token == endId) {
+                    w *= END_PENALTY
+                }
 
                 adjusted[i] = w
 

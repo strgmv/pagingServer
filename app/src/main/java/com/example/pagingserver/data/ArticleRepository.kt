@@ -2,6 +2,7 @@ package com.example.pagingserver.data
 
 import com.example.pagingserver.database.ArticleDao
 import com.example.pagingserver.database.ArticleEntity
+import kotlinx.coroutines.flow.Flow
 
 class ArticleRepository(private val dao: ArticleDao) {
 
@@ -36,9 +37,18 @@ class ArticleRepository(private val dao: ArticleDao) {
 
     suspend fun clearAll() {
         dao.clearAll()
+        dao.resetIdSequence()
     }
 
     suspend fun getTotalCount(): Int {
         return dao.getTotalCount()
+    }
+
+    suspend fun getAllArticles(): List<ArticleEntity> {
+        return dao.getAllArticles()
+    }
+
+    fun getAllArticlesFlow(): Flow<List<ArticleEntity>> {
+        return dao.getAllArticlesFlow()
     }
 }
