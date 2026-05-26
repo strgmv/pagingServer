@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.pagingserver.network.ErrorTriggerMode
+import com.example.pagingserver.network.ResponseDelayConfig
 import com.example.pagingserver.network.SimulatedErrorCode
 import com.example.pagingserver.network.SimulatedErrorConfig
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +31,10 @@ class SettingsManager(private val context: Context) {
         private val ERROR_TRIGGER_MODE = stringPreferencesKey("error_trigger_mode")
         private val ERROR_TRIGGER_PAGE = intPreferencesKey("error_trigger_page")
         private val ERROR_TRIGGER_SIZE = intPreferencesKey("error_trigger_size")
+
+        // Response delay keys
+        private val DELAY_ENABLED = booleanPreferencesKey("delay_enabled")
+        private val DELAY_MS = intPreferencesKey("delay_ms")
     }
 
     val serverPort: Flow<Int> = context.dataStore.data
@@ -92,6 +97,37 @@ class SettingsManager(private val context: Context) {
             preferences[ERROR_TRIGGER_MODE] = config.triggerMode.name
             preferences[ERROR_TRIGGER_PAGE] = config.triggerPage
             preferences[ERROR_TRIGGER_SIZE] = config.triggerSize
+        }
+    }
+
+    // --- Response Delay Settings ---
+
+    val delayConfig: Flow<ResponseDelayConfig> = context.dataStore.data
+        .catch { exception ->
+            emit(emptyPreferences())
+        }
+        .map { preferences ->
+            ResponseDelayConfig(
+                enabled = preferences[DELAY_ENABLED] ?: false,
+                delayMs = (preferences[DELAY_MS] ?: 0).toLong()
+            )
+        }
+
+    suspend fun getCurrentDelayConfig(): ResponseDelayConfig {
+        return context.dataStore.data.catch { emit(emptyPreferences()) }
+            .first()
+            .let { preferences ->
+                ResponseDelayConfig(
+                    enabled = preferences[DELAY_ENABLED] ?: false,
+                    delayMs = (preferences[DELAY_MS] ?: 0).toLong()
+                )
+            }
+    }
+
+    suspend fun setDelayConfig(config: ResponseDelayConfig) {
+        context.dataStore.edit { preferences ->
+            preferences[DELAY_ENABLED] = config.enabled
+            preferences[DELAY_MS] = config.delayMs.toInt()
         }
     }
 }

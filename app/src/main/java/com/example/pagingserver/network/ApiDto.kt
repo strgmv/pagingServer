@@ -65,6 +65,12 @@ data class SimulatedErrorConfig(
     }
 }
 
+@Serializable
+data class ResponseDelayConfig(
+    val enabled: Boolean = false,
+    val delayMs: Long = 0L
+)
+
 fun ArticleEntity.toDto(): ArticleDto = ArticleDto(
     id = id,
     headline = headline,

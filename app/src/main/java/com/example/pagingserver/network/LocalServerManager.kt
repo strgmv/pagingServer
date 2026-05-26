@@ -33,8 +33,15 @@ class LocalServerManager(
     private val _errorConfig = MutableStateFlow(SimulatedErrorConfig())
     val errorConfig = _errorConfig.asStateFlow()
 
+    private val _delayConfig = MutableStateFlow(ResponseDelayConfig())
+    val delayConfig = _delayConfig.asStateFlow()
+
     fun updateErrorConfig(config: SimulatedErrorConfig) {
         _errorConfig.value = config
+    }
+
+    fun updateDelayConfig(config: ResponseDelayConfig) {
+        _delayConfig.value = config
     }
 
     suspend fun start(port: Int) {
@@ -114,6 +121,12 @@ class LocalServerManager(
                                 )
                             )
                             return@get
+                        }
+
+                        // --- 2.5. Apply response delay if enabled ---
+                        val delayConfig = _delayConfig.value
+                        if (delayConfig.enabled && delayConfig.delayMs > 0) {
+                            delay(delayConfig.delayMs)
                         }
 
                         // --- 3. Fetch articles ---

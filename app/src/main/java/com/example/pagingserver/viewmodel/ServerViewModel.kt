@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pagingserver.network.ErrorTriggerMode
 import com.example.pagingserver.network.LocalServerManager
+import com.example.pagingserver.network.ResponseDelayConfig
 import com.example.pagingserver.network.SimulatedErrorCode
 import com.example.pagingserver.network.SimulatedErrorConfig
 import com.example.pagingserver.service.ServerService
@@ -28,6 +29,8 @@ class ServerViewModel @Inject constructor(
     val isRunning: StateFlow<Boolean> = serverManager.isRunning
 
     val errorConfig: Flow<SimulatedErrorConfig> = settingsManager.errorConfig
+
+    val delayConfig: Flow<ResponseDelayConfig> = settingsManager.delayConfig
 
     fun startServer(port: Int? = null) {
         val intent = ServerService.newStartIntent(context, port)
@@ -84,6 +87,29 @@ class ServerViewModel @Inject constructor(
         viewModelScope.launch {
             val current = settingsManager.getCurrentErrorConfig()
             setErrorConfig(current.copy(triggerSize = size))
+        }
+    }
+
+    // --- Delay ---
+
+    fun setDelayConfig(config: ResponseDelayConfig) {
+        viewModelScope.launch {
+            settingsManager.setDelayConfig(config)
+            serverManager.updateDelayConfig(config)
+        }
+    }
+
+    fun setDelayEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = settingsManager.getCurrentDelayConfig()
+            setDelayConfig(current.copy(enabled = enabled))
+        }
+    }
+
+    fun setDelayMs(delayMs: Long) {
+        viewModelScope.launch {
+            val current = settingsManager.getCurrentDelayConfig()
+            setDelayConfig(current.copy(delayMs = delayMs))
         }
     }
 }
