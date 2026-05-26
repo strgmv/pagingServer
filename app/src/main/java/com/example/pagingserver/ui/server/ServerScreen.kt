@@ -16,7 +16,7 @@ import com.example.pagingserver.viewmodel.ServerViewModel
 fun ServerScreen(
     viewModel: ServerViewModel = hiltViewModel()
 ) {
-    val port by viewModel.port.collectAsState()
+    val port by viewModel.port.collectAsState(initial = 8080)
     val isRunning by remember { derivedStateOf { viewModel.isRunning } }
 
     var portText by remember { mutableStateOf(port.toString()) }
@@ -106,7 +106,7 @@ fun ServerScreen(
         Button(
             onClick = {
                 if (isRunning) viewModel.stopServer()
-                else viewModel.startServer()
+                else viewModel.startServer(port)
             },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = buttonColor)

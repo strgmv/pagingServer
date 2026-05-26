@@ -1,0 +1,8 @@
+{
+  "trigram_offset": 0,
+  "bigram_offset": 2356224,
+  "vocab_size": 34398,
+  "start_id": 0,
+  "end_id": 1,
+  "max_next": 24
+}

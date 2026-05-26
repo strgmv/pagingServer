@@ -1,223 +1,468 @@
 package com.example.pagingserver.data
 
 import android.content.Context
-import java.io.ObjectInputStream
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.BufferedInputStream
+import java.io.DataInputStream
 import kotlin.math.pow
 import kotlin.random.Random
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.collections.get
 
 /**
- * Менеджер генерации текста на основе trigram Markov модели Панорамы.
+ * Менеджер trigram моделей ИА Панорама.
  *
  * Поддерживает:
- * - генерацию заголовков и тела статьи
- * - temperature control
- * - lazy loading модели из assets
- * - постобработку пунктуации и форматирования
+ * - headline model
+ * - body model
+ * - trigram generation
+ * - bigram fallback
+ * - temperature
+ * - paragraph formatting
+ *
+ * Файлы должны лежать в assets:
+ *
+ * headline_model.bin
+ * headline_vocab.json
+ * headline_meta.json
+ *
+ * body_model.bin
+ * body_vocab.json
+ * body_meta.json
  */
 class PanoramaModelManagerGpt(
-    private val context: Context,
-    private val assetPath: String = "panorama_trigram_model.pkl"
+    private val context: Context
 ) {
 
-    /**
-     * Кэш загруженной модели (ленивая инициализация).
-     */
-    private val modelRef = AtomicReference<PanoramaModel?>(null)
+    // ------------------------------------------------
+    // PUBLIC API
+    // ------------------------------------------------
 
     /**
-     * Генерирует заголовок заданной длины.
+     * Генерирует заголовок.
      *
-     * @param length максимальное количество токенов
-     * @param temperature степень случайности генерации:
-     *  - 0.5–0.8 → более связный и предсказуемый текст
-     *  - 1.0 → стандартное поведение
-     *  - 1.2–1.5 → более хаотичная генерация
-     *
-     * @return сгенерированный заголовок
+     * @param length Максимальное число токенов.
+     * @param temperature Креативность.
      */
-    fun generateHeadline(length: Int, temperature: Double = 1.0): String {
-        val model = getModel()
-        return generate(
-            model.headlineModel,
-            model.headlineStart,
-            length,
-            temperature
-        )
-    }
-
-    /**
-     * Генерирует тело статьи заданной длины.
-     *
-     * @param length максимальное количество токенов
-     * @param temperature степень случайности генерации
-     *
-     * @return сгенерированный текст статьи
-     */
-    fun generateBody(length: Int, temperature: Double = 1.0): String {
-        val model = getModel()
-        return generate(
-            model.bodyModel,
-            model.bodyStart,
-            length,
-            temperature
-        )
-    }
-
-    /**
-     * Загружает модель при первом обращении.
-     * Использует кеширование для повторных вызовов.
-     */
-    private fun getModel(): PanoramaModel {
-        return modelRef.get() ?: synchronized(this) {
-            modelRef.get() ?: loadModel().also {
-                modelRef.set(it)
-            }
-        }
-    }
-
-    /**
-     * Загружает сериализованную модель из assets.
-     *
-     * @throws ClassCastException если структура модели не совпадает
-     */
-    private fun loadModel(): PanoramaModel {
-        context.assets.open(assetPath).use { input ->
-            ObjectInputStream(input).use { ois ->
-                return ois.readObject() as PanoramaModel
-            }
-        }
-    }
-
-    /**
-     * Основной алгоритм генерации текста.
-     *
-     * @param model trigram-модель (ключ → возможные переходы)
-     * @param startModel распределение стартовых биграмм
-     * @param maxLen максимальная длина генерации
-     * @param temperature степень случайности выборки
-     *
-     * @return сгенерированная строка
-     */
-    private fun generate(
-        model: Map<Pair<String, String>, Chain>,
-        startModel: StartModel,
-        maxLen: Int,
-        temperature: Double
+    fun generateHeadline(
+        length: Int = 24,
+        temperature: Float = 0.8f
     ): String {
 
-        var (a, b) = sampleStart(startModel)
+        return headlineModel.generate(
+            length = length,
+            temperature = temperature
+        )
+    }
 
-        val result = StringBuilder()
-        var paragraphCount = 0
+    /**
+     * Генерирует текст статьи.
+     *
+     * @param length Максимальное число токенов.
+     * @param temperature Креативность.
+     */
+    fun generateBody(
+        length: Int = 300,
+        temperature: Float = 0.9f
+    ): String {
 
-        val minLen = maxLen / 2
+        return bodyModel.generate(
+            length = length,
+            temperature = temperature
+        )
+    }
 
-        repeat(maxLen) {
+    // ------------------------------------------------
+    // LAZY MODELS
+    // ------------------------------------------------
 
-            val key = a to b
-            val entry = model[key] ?: return@repeat
+    private val headlineModel by lazy {
+        loadModel("headline")
+    }
 
-            var tokens = entry.tokens
-            var weights = entry.weights.toMutableList()
+    private val bodyModel by lazy {
+        loadModel("body")
+    }
 
-            // temperature scaling
-            if (temperature != 1.0) {
-                weights = weights.map { it.pow(1.0 / temperature) }.toMutableList()
-            }
+    // ------------------------------------------------
+    // LOAD MODEL
+    // ------------------------------------------------
 
-            val next = weightedPick(tokens, weights)
+    private fun loadModel(
+        prefix: String
+    ): NGramModel {
 
-            // END handling
-            if (next == "<END>") {
-                if (result.length < minLen) return@repeat
-                return@repeat
-            }
+        val vocab = loadVocab(
+            "${prefix}_vocab.json"
+        )
 
-            // PARAGRAPH handling
-            if (next == "<PARAGRAPH>") {
-                if (paragraphCount < 2) {
-                    result.append("<PARAGRAPH>")
-                    paragraphCount++
+        val meta = loadMeta(
+            "${prefix}_meta.json"
+        )
+
+        val trigrams =
+            HashMap<Long, List<WeightedToken>>()
+
+        val bigrams =
+            HashMap<Int, List<WeightedToken>>()
+
+        context.assets.open(
+            "${prefix}_model.bin"
+        ).use { raw ->
+
+            val input = DataInputStream(
+                BufferedInputStream(raw)
+            )
+
+            // ----------------------------------------
+            // TRIGRAMS
+            // ----------------------------------------
+
+            val trigramCount =
+                input.readIntLE()
+
+            repeat(trigramCount) {
+
+                val key = input.readLongLE()
+
+                val count = input.readIntLE()
+
+                val values =
+                    ArrayList<WeightedToken>(count)
+
+                repeat(count) {
+
+                    val token =
+                        input.readIntLE()
+
+                    val weight =
+                        input.readFloatLE()
+
+                    values += WeightedToken(
+                        token,
+                        weight
+                    )
                 }
+
+                trigrams[key] = values
+            }
+
+            // ----------------------------------------
+            // BIGRAMS
+            // ----------------------------------------
+
+            val bigramCount =
+                input.readIntLE()
+
+            repeat(bigramCount) {
+
+                val key =
+                    input.readIntLE()
+
+                val count =
+                    input.readIntLE()
+
+                val values =
+                    ArrayList<WeightedToken>(count)
+
+                repeat(count) {
+
+                    val token =
+                        input.readIntLE()
+
+                    val weight =
+                        input.readFloatLE()
+
+                    values += WeightedToken(
+                        token,
+                        weight
+                    )
+                }
+
+                bigrams[key] = values
+            }
+        }
+
+        return NGramModel(
+            idToToken = vocab,
+            trigrams = trigrams,
+            bigrams = bigrams,
+            startId = meta.startId,
+            endId = meta.endId
+        )
+    }
+
+    // ------------------------------------------------
+    // LOAD JSON
+    // ------------------------------------------------
+
+    private fun loadVocab(
+        file: String
+    ): Map<Int, String> {
+
+        val text = context.assets
+            .open(file)
+            .bufferedReader()
+            .use { it.readText() }
+
+        val raw = Json.decodeFromString<
+                Map<String, String>
+                >(text)
+
+        return raw.mapKeys {
+            it.key.toInt()
+        }
+    }
+
+    private fun loadMeta(
+        file: String
+    ): Meta {
+
+        val text = context.assets
+            .open(file)
+            .bufferedReader()
+            .use { it.readText() }
+
+        return Json.decodeFromString(text)
+    }
+
+    // ------------------------------------------------
+    // MODEL
+    // ------------------------------------------------
+
+    private class NGramModel(
+        private val idToToken: Map<Int, String>,
+        private val trigrams: Map<Long, List<WeightedToken>>,
+        private val bigrams: Map<Int, List<WeightedToken>>,
+        private val startId: Int,
+        private val endId: Int
+    ) {
+
+        fun generate(
+            length: Int,
+            temperature: Float
+        ): String {
+
+            val result =
+                ArrayList<Int>(length)
+
+            var a = startId
+
+            val startValues =
+                bigrams[a]
+                    ?: return ""
+
+            var b = weightedChoice(
+                startValues,
+                temperature
+            )
+
+            result += b
+
+            while (result.size < length) {
+
+                val key =
+                    packKey(a, b)
+
+                var values =
+                    trigrams[key]
+
+                // fallback
+
+                if (values == null) {
+                    values = bigrams[b]
+                }
+
+                if (values == null) {
+                    break
+                }
+
+                val next =
+                    weightedChoice(
+                        values,
+                        temperature
+                    )
+
+                if (next == endId) {
+                    break
+                }
+
+                result += next
 
                 a = b
                 b = next
-                return@repeat
-            } else {
-                paragraphCount = 0
             }
 
-            result.append(next).append(" ")
-
-            a = b
-            b = next
+            return decode(result)
         }
 
-        return postProcess(result.toString())
-    }
+        // --------------------------------------------
+        // DECODE
+        // --------------------------------------------
 
-    /**
-     * Выбор стартовой биграммы на основе распределения обученных начал текстов.
-     */
-    private fun sampleStart(start: StartModel): Pair<String, String> {
-        val idx = weightedIndex(start.weights)
-        return start.pairs[idx]
-    }
+        private fun decode(
+            ids: List<Int>
+        ): String {
 
-    /**
-     * Выбор токена по вероятностям (weighted random).
-     */
-    private fun weightedPick(tokens: List<String>, weights: List<Double>): String {
-        val idx = weightedIndex(weights)
-        return tokens[idx]
-    }
+            val noSpaceBefore = setOf(
+                ".", ",", "!", "?",
+                ";", ":", "»", ")"
+            )
 
-    /**
-     * Возвращает индекс элемента с учетом весов.
-     */
-    private fun weightedIndex(weights: List<Double>): Int {
-        val sum = weights.sum()
-        var r = Random.nextDouble() * sum
+            val noSpaceAfter = setOf(
+                "«", "("
+            )
 
-        for (i in weights.indices) {
-            r -= weights[i]
-            if (r <= 0) return i
+            val builder = StringBuilder()
+
+            for (id in ids) {
+
+                val token =
+                    idToToken[id]
+                        ?: continue
+
+                if (token == "<PAR>") {
+
+                    builder.append("\n\n")
+
+                    continue
+                }
+
+                if (builder.isEmpty()) {
+
+                    builder.append(token)
+
+                    continue
+                }
+
+                if (token in noSpaceBefore) {
+
+                    builder.append(token)
+
+                    continue
+                }
+
+                val last =
+                    builder.last()
+
+                if (
+                    last == '«' ||
+                    last == '('
+                ) {
+
+                    builder.append(token)
+
+                    continue
+                }
+
+                builder
+                    .append(' ')
+                    .append(token)
+            }
+
+            return builder.toString()
         }
 
-        return weights.lastIndex
+        // --------------------------------------------
+        // SAMPLING
+        // --------------------------------------------
+
+        private fun weightedChoice(
+            values: List<WeightedToken>,
+            temperature: Float
+        ): Int {
+
+            val adjusted =
+                FloatArray(values.size)
+
+            var total = 0f
+
+            for (i in values.indices) {
+
+                val w =
+                    values[i]
+                        .weight
+                        .pow(1f / temperature)
+
+                adjusted[i] = w
+
+                total += w
+            }
+
+            var r =
+                Random.nextFloat() * total
+
+            for (i in values.indices) {
+
+                r -= adjusted[i]
+
+                if (r <= 0f) {
+                    return values[i].token
+                }
+            }
+
+            return values.last().token
+        }
+
+        private fun packKey(
+            a: Int,
+            b: Int
+        ): Long {
+
+            return (
+                    (a.toLong() shl 32)
+                            or
+                            (b.toLong() and 0xffffffffL)
+                    )
+        }
     }
 
-    /**
-     * Постобработка текста:
-     * - убирает пробелы перед пунктуацией
-     * - исправляет кавычки « »
-     * - исправляет скобки ()
-     * - удаляет лишние пробелы
-     * - восстанавливает абзацы
-     */
-    private fun postProcess(text: String): String {
+    // ------------------------------------------------
+    // DATA
+    // ------------------------------------------------
 
-        var t = text
+    @Serializable
+    private data class Meta(
+        val trigram_offset: Long,
+        val bigram_offset: Long,
+        val vocab_size: Int,
+        val start_id: Int,
+        val end_id: Int,
+        val max_next: Int
+    ) {
+        val startId get() = start_id
+        val endId get() = end_id
+    }
 
-        // punctuation
-        t = t.replace(Regex("\\s+([.,!?;:])"), "$1")
+    private data class WeightedToken(
+        val token: Int,
+        val weight: Float
+    )
 
-        // quotes « »
-        t = t.replace("« ", "«")
-        t = t.replace(" »", "»")
+    // ------------------------------------------------
+    // LITTLE ENDIAN HELPERS
+    // ------------------------------------------------
 
-        // brackets
-        t = t.replace("( ", "(")
-        t = t.replace(" )", ")")
+    private fun DataInputStream
+            .readIntLE(): Int {
 
-        // whitespace cleanup
-        t = t.replace(Regex("\\s+"), " ")
+        return Integer.reverseBytes(
+            readInt()
+        )
+    }
 
-        // restore paragraphs
-        t = t.replace("<PARAGRAPH>", "\n\n")
+    private fun DataInputStream
+            .readLongLE(): Long {
 
-        return t.trim()
+        return java.lang.Long.reverseBytes(
+            readLong()
+        )
+    }
+
+    private fun DataInputStream
+            .readFloatLE(): Float {
+
+        return Float.fromBits(
+            readIntLE()
+        )
     }
 }

@@ -1,5 +1,6 @@
 package com.example.pagingserver.viewmodel
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pagingserver.data.ArticleRepository
@@ -43,11 +44,11 @@ class GenerationViewModel @Inject constructor(
                 repeat(count) { index ->
                     val headline = panoramaManager.generateHeadline(
                         headlineLength,
-                        temperature.toDouble()
+                        temperature
                     )
                     val body = panoramaManager.generateBody(
                         bodyLength,
-                        temperature.toDouble()
+                        temperature
                     )
 
                     articles.add(ArticleEntity(
@@ -61,6 +62,7 @@ class GenerationViewModel @Inject constructor(
                 repository.insertAll(articles)
                 _state.value = GenerationState()
             } catch (e: Exception) {
+                e.printStackTrace()
                 _state.value = GenerationState(error = e.message ?: "Unknown error")
             }
         }
