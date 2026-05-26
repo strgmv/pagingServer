@@ -6,13 +6,16 @@ import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.cio.*
 import io.ktor.server.plugins.contentnegotiation.*
+import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
 
 class LocalServerManager(
     private val repository: ArticleRepository
@@ -26,6 +29,13 @@ class LocalServerManager(
 
     private val _currentPort = MutableStateFlow(8080)
     val currentPort: StateFlow<Int> = _currentPort
+
+    private val _errorConfig = MutableStateFlow(SimulatedErrorConfig())
+    val errorConfig = _errorConfig.asStateFlow()
+
+    fun updateErrorConfig(config: SimulatedErrorConfig) {
+        _errorConfig.value = config
+    }
 
     suspend fun start(port: Int) {
         mutex.withLock {
@@ -45,17 +55,82 @@ class LocalServerManager(
 
                 routing {
                     get("/articles") {
-                        val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
-                        val size = call.request.queryParameters["size"]?.toIntOrNull() ?: 10
+                        // --- 1. Parse and validate query parameters ---
+                        val pageRaw = call.request.queryParameters["page"]
+                        val sizeRaw = call.request.queryParameters["size"]
 
-                        val clampedPage = page.coerceAtLeast(1)
-                        val clampedSize = size.coerceIn(1, 100)
+                        // Check if parameters are valid integers when provided
+                        val page = pageRaw?.toIntOrNull()
+                        val size = sizeRaw?.toIntOrNull()
 
+                        // If page or size provided but not valid integers -> 400
+                        if (pageRaw != null && page == null) {
+                            call.respond(
+                                HttpStatusCode.BadRequest,
+                                ErrorResponseDto("invalid_parameter", "Parameter 'page' must be a valid integer")
+                            )
+                            return@get
+                        }
+                        if (sizeRaw != null && size == null) {
+                            call.respond(
+                                HttpStatusCode.BadRequest,
+                                ErrorResponseDto("invalid_parameter", "Parameter 'size' must be a valid integer")
+                            )
+                            return@get
+                        }
+
+                        // Use defaults if not provided
+                        val finalPage = page ?: 1
+                        val finalSize = size ?: 10
+
+                        // Validate ranges -> 400
+                        if (finalPage < 1) {
+                            call.respond(
+                                HttpStatusCode.BadRequest,
+                                ErrorResponseDto("invalid_page", "Parameter 'page' must be >= 1")
+                            )
+                            return@get
+                        }
+                        if (finalSize < 1 || finalSize > 100) {
+                            call.respond(
+                                HttpStatusCode.BadRequest,
+                                ErrorResponseDto("invalid_size", "Parameter 'size' must be between 1 and 100")
+                            )
+                            return@get
+                        }
+
+                        // --- 2. Check simulated error ---
+                        val config = _errorConfig.value
+                        if (config.shouldTrigger(finalPage, finalSize)) {
+                            // For 504, simulate a long delay before responding
+                            if (config.errorCode == SimulatedErrorCode.ERROR_504) {
+                                delay(30_000)
+                            }
+                            call.respond(
+                                config.errorCode.httpStatusCode,
+                                ErrorResponseDto(
+                                    error = config.errorCode.name.lowercase(),
+                                    message = "Simulated ${config.errorCode.httpStatusCode.value} error"
+                                )
+                            )
+                            return@get
+                        }
+
+                        // --- 3. Fetch articles ---
                         try {
                             val response = repository.getArticles(
-                                page = clampedPage,
-                                size = clampedSize
+                                page = finalPage,
+                                size = finalSize
                             )
+
+                            // --- 4. Return 404 if page is empty ---
+                            if (response.articles.isEmpty()) {
+                                call.respond(
+                                    HttpStatusCode.NotFound,
+                                    ErrorResponseDto("page_not_found", "Page $finalPage contains no articles")
+                                )
+                                return@get
+                            }
 
                             call.respond(
                                 HttpStatusCode.OK,
@@ -70,7 +145,10 @@ class LocalServerManager(
                         } catch (e: Exception) {
                             call.respond(
                                 HttpStatusCode.InternalServerError,
-                                mapOf("error" to (e.message ?: "Unknown error"))
+                                ErrorResponseDto(
+                                    error = "internal_error",
+                                    message = e.message ?: "Unknown error"
+                                )
                             )
                         }
                     }
